@@ -3,7 +3,15 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 
-import { leadStatuses, listLeads, updateLeadStatus, type LeadStatus } from "../db/leads.js";
+import {
+  deleteLead,
+  insertLead,
+  leadStatuses,
+  listLeads,
+  updateLead,
+  updateLeadStatus,
+  type LeadStatus,
+} from "../db/leads.js";
 import {
   createTelegramDestination,
   deleteTelegramDestination,
@@ -12,6 +20,7 @@ import {
 } from "../db/notificationDestinations.js";
 import { requireInboxAuth } from "../middleware/requireInboxAuth.js";
 import { requireTrustedOrigin } from "../middleware/requireTrustedOrigin.js";
+import { validateLead } from "../validation/lead.js";
 
 const router = Router();
 
@@ -40,6 +49,14 @@ const destinationMutationLimit = rateLimit({
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: { error: "Too many destination changes. Please try again later." },
+});
+
+const leadMutationLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many lead changes. Please try again later." },
 });
 
 const telegramDestinationPattern = /^(?:-?\d{1,20}|@[A-Za-z0-9_]{1,64})$/u;
@@ -123,6 +140,85 @@ router.get("/leads", requireInboxAuth, async (_request, response) => {
   const leads = await listLeads();
   response.status(200).json({ leads });
 });
+
+router.post(
+  "/leads",
+  requireTrustedOrigin,
+  requireInboxAuth,
+  leadMutationLimit,
+  async (request, response) => {
+    if (!request.is("application/json")) {
+      response.status(415).json({ error: "Content-Type must be application/json." });
+      return;
+    }
+
+    const result = validateLead(request.body);
+    if (!result.success) {
+      response.status(400).json({ error: "Invalid lead.", fields: result.errors });
+      return;
+    }
+
+    const lead = await insertLead(result.lead);
+    console.info(JSON.stringify({ event: "lead.manually_created", leadId: lead.id }));
+    response.status(201).json({ lead });
+  },
+);
+
+router.put(
+  "/leads/:leadId",
+  requireTrustedOrigin,
+  requireInboxAuth,
+  leadMutationLimit,
+  async (request, response) => {
+    const { leadId } = request.params;
+    if (!leadId || !positiveIdPattern.test(leadId)) {
+      response.status(400).json({ error: "Lead ID must be a positive integer." });
+      return;
+    }
+
+    if (!request.is("application/json")) {
+      response.status(415).json({ error: "Content-Type must be application/json." });
+      return;
+    }
+
+    const result = validateLead(request.body);
+    if (!result.success) {
+      response.status(400).json({ error: "Invalid lead.", fields: result.errors });
+      return;
+    }
+
+    const lead = await updateLead(leadId, result.lead);
+    if (!lead) {
+      response.status(404).json({ error: "Lead not found." });
+      return;
+    }
+
+    console.info(JSON.stringify({ event: "lead.updated", leadId }));
+    response.status(200).json({ lead });
+  },
+);
+
+router.delete(
+  "/leads/:leadId",
+  requireTrustedOrigin,
+  requireInboxAuth,
+  leadMutationLimit,
+  async (request, response) => {
+    const { leadId } = request.params;
+    if (!leadId || !positiveIdPattern.test(leadId)) {
+      response.status(400).json({ error: "Lead ID must be a positive integer." });
+      return;
+    }
+
+    if (!(await deleteLead(leadId))) {
+      response.status(404).json({ error: "Lead not found." });
+      return;
+    }
+
+    console.info(JSON.stringify({ event: "lead.deleted", leadId }));
+    response.status(204).send();
+  },
+);
 
 router.get("/notification-destinations", requireInboxAuth, async (_request, response) => {
   const destinations = await listTelegramDestinations();

@@ -33,6 +33,41 @@ GET {{baseUrl}}/api/inbox/session
 ### List leads newest first
 GET {{baseUrl}}/api/inbox/leads
 
+### Create a lead manually
+# @name createLead
+POST {{baseUrl}}/api/inbox/leads
+Content-Type: application/json
+Origin: {{origin}}
+
+{
+  "name": "REST Test Lead",
+  "phone": "+37120000000",
+  "email": "rest-test@example.com",
+  "company": "Test Company",
+  "industry": "Technology",
+  "monthlyRevenue": 25000,
+  "goal": "Verify protected lead management endpoints."
+}
+
+### Edit the manually created lead
+PUT {{baseUrl}}/api/inbox/leads/{{createLead.response.body.$.lead.id}}
+Content-Type: application/json
+Origin: {{origin}}
+
+{
+  "name": "Updated REST Test Lead",
+  "phone": "+37120000000",
+  "email": "rest-test@example.com",
+  "company": "Updated Test Company",
+  "industry": "Technology",
+  "monthlyRevenue": 30000,
+  "goal": "Verify protected lead creation, editing, and deletion."
+}
+
+### Delete the manually created lead
+DELETE {{baseUrl}}/api/inbox/leads/{{createLead.response.body.$.lead.id}}
+Origin: {{origin}}
+
 ### List editable notification destinations (the hidden developer destination is never returned)
 GET {{baseUrl}}/api/inbox/notification-destinations
 
