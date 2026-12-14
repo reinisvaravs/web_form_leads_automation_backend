@@ -13,6 +13,9 @@ type TelegramResponse = {
   ok: boolean;
   description?: string;
   result?: {
+    id?: number;
+    first_name?: string;
+    username?: string;
     message_id?: number;
   };
 };
@@ -26,6 +29,11 @@ export type TelegramDeliverySummary = {
   sent: number;
   failed: number;
   trackingFailed: number;
+};
+
+export type TelegramBotProfile = {
+  username: string;
+  displayName: string;
 };
 
 const requireTelegramConfig = (): TelegramConfig => {
@@ -77,6 +85,29 @@ export const buildTelegramLeadMessage = (lead: NewLead, insertedLead: InsertedLe
 
 export const verifyTelegramConfiguration = (): void => {
   requireTelegramConfig();
+};
+
+export const getTelegramBotProfile = async (): Promise<TelegramBotProfile> => {
+  const { botToken } = requireTelegramConfig();
+  const response = await fetch(`${TELEGRAM_API_URL}/bot${botToken}/getMe`, {
+    signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
+  });
+
+  let result: TelegramResponse | undefined;
+  try {
+    result = (await response.json()) as TelegramResponse;
+  } catch {
+    // The status code below is enough to diagnose a non-JSON Telegram response.
+  }
+
+  const username = result?.result?.username;
+  const displayName = result?.result?.first_name;
+  if (!response.ok || !result?.ok || !username || !displayName) {
+    const detail = result?.description ? `: ${result.description}` : "";
+    throw new Error(`Telegram API rejected the bot profile request (${response.status})${detail}`);
+  }
+
+  return { username, displayName };
 };
 
 const getErrorMessage = (error: unknown): string =>

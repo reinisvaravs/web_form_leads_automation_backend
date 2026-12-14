@@ -20,6 +20,7 @@ import {
 } from "../db/notificationDestinations.js";
 import { requireInboxAuth } from "../middleware/requireInboxAuth.js";
 import { requireTrustedOrigin } from "../middleware/requireTrustedOrigin.js";
+import { getTelegramBotProfile } from "../services/telegram.js";
 import { validateLead } from "../validation/lead.js";
 
 const router = Router();
@@ -49,6 +50,14 @@ const destinationMutationLimit = rateLimit({
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: { error: "Too many destination changes. Please try again later." },
+});
+
+const telegramProfileLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many Telegram profile requests. Please try again later." },
 });
 
 const leadMutationLimit = rateLimit({
@@ -223,6 +232,11 @@ router.delete(
 router.get("/notification-destinations", requireInboxAuth, async (_request, response) => {
   const destinations = await listTelegramDestinations();
   response.status(200).json({ destinations });
+});
+
+router.get("/telegram-bot", requireInboxAuth, telegramProfileLimit, async (_request, response) => {
+  const bot = await getTelegramBotProfile();
+  response.status(200).json({ bot });
 });
 
 router.post(
