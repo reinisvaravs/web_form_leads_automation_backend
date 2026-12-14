@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
+    "db:setup": "tsx src/scripts/setupDatabase.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "start": "node dist/server.js",
