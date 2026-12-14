@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { rootCertificates } from "node:tls";
 
 import pg from "pg";
@@ -9,16 +10,18 @@ if (!connectionString) {
   throw new Error("DATABASE_URL is required.");
 }
 
-const sslCertificate = process.env.DB_SSL_CA?.replace(/\\n/gu, "\n").trim();
-if (process.env.NODE_ENV === "production" && !sslCertificate) {
-  throw new Error("DB_SSL_CA is required in production.");
-}
+const bundledSslCertificate = readFileSync(
+  new URL("../../prod-ca-2021.crt", import.meta.url),
+  "utf8",
+).trim();
+const sslCertificate =
+  process.env.DB_SSL_CA?.replace(/\\n/gu, "\n").trim() || bundledSslCertificate;
 
 const pool = new Pool({
   connectionString,
   ssl: {
     rejectUnauthorized: true,
-    ca: sslCertificate ? [...rootCertificates, sslCertificate] : [...rootCertificates],
+    ca: [...rootCertificates, sslCertificate],
   },
   max: 5,
   connectionTimeoutMillis: 10_000,
