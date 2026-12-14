@@ -1,4 +1,10 @@
 import type { InsertedLead, NewLead } from "../db/leads.js";
+import { listEnabledTelegramDestinationValues } from "../db/notificationDestinations.js";
+import {
+  createNotificationDelivery,
+  markNotificationDeliveryFailed,
+  markNotificationDeliverySent,
+} from "../db/notificationDeliveries.js";
 
 const TELEGRAM_API_URL = "https://api.telegram.org";
 const TELEGRAM_TIMEOUT_MS = 5_000;
@@ -6,17 +12,40 @@ const TELEGRAM_TIMEOUT_MS = 5_000;
 type TelegramResponse = {
   ok: boolean;
   description?: string;
+  result?: {
+    message_id?: number;
+  };
 };
 
-const requireTelegramConfig = (): { botToken: string; chatId: string } => {
-  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+type TelegramConfig = {
+  botToken: string;
+  developerChatIds: string[];
+};
 
-  if (!botToken || !chatId) {
-    throw new Error("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be configured.");
+export type TelegramDeliverySummary = {
+  sent: number;
+  failed: number;
+  trackingFailed: number;
+};
+
+const requireTelegramConfig = (): TelegramConfig => {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const configuredDeveloperChatIds = [
+    process.env.TELEGRAM_DEV_CHAT_ID,
+    process.env.TELEGRAM_CHAT_IDS,
+    process.env.TELEGRAM_CHAT_ID,
+  ]
+    .filter((value): value is string => Boolean(value))
+    .join(",");
+  const developerChatIds = [
+    ...new Set(configuredDeveloperChatIds.split(",").map((chatId) => chatId.trim())),
+  ].filter(Boolean);
+
+  if (!botToken || developerChatIds.length === 0) {
+    throw new Error("TELEGRAM_BOT_TOKEN and TELEGRAM_DEV_CHAT_ID are required.");
   }
 
-  return { botToken, chatId };
+  return { botToken, developerChatIds };
 };
 
 const formatRevenue = (monthlyRevenue: number): string =>
@@ -50,17 +79,20 @@ export const verifyTelegramConfiguration = (): void => {
   requireTelegramConfig();
 };
 
-export const sendTelegramLeadNotification = async (
-  lead: NewLead,
-  insertedLead: InsertedLead,
-): Promise<void> => {
-  const { botToken, chatId } = requireTelegramConfig();
+const getErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : "Unknown Telegram notification error";
+
+const sendTelegramMessage = async (
+  botToken: string,
+  chatId: string,
+  text: string,
+): Promise<string> => {
   const response = await fetch(`${TELEGRAM_API_URL}/bot${botToken}/sendMessage`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       chat_id: chatId,
-      text: buildTelegramLeadMessage(lead, insertedLead),
+      text,
       link_preview_options: { is_disabled: true },
     }),
     signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
@@ -77,4 +109,58 @@ export const sendTelegramLeadNotification = async (
     const detail = result?.description ? `: ${result.description}` : "";
     throw new Error(`Telegram API rejected the notification (${response.status})${detail}`);
   }
+
+  const messageId = result.result?.message_id;
+  if (typeof messageId !== "number") {
+    throw new Error("Telegram API response did not contain a message ID.");
+  }
+
+  return String(messageId);
+};
+
+const deliverToTelegramChat = async (
+  botToken: string,
+  chatId: string,
+  lead: NewLead,
+  insertedLead: InsertedLead,
+): Promise<"sent" | "failed"> => {
+  const deliveryId = await createNotificationDelivery(insertedLead.id, "telegram", chatId);
+
+  try {
+    const messageId = await sendTelegramMessage(
+      botToken,
+      chatId,
+      buildTelegramLeadMessage(lead, insertedLead),
+    );
+    await markNotificationDeliverySent(deliveryId, messageId);
+    return "sent";
+  } catch (error) {
+    await markNotificationDeliveryFailed(deliveryId, getErrorMessage(error));
+    return "failed";
+  }
+};
+
+export const sendTelegramLeadNotifications = async (
+  lead: NewLead,
+  insertedLead: InsertedLead,
+): Promise<TelegramDeliverySummary> => {
+  const { botToken, developerChatIds } = requireTelegramConfig();
+  const editableChatIds = await listEnabledTelegramDestinationValues();
+  const chatIds = [...new Set([...developerChatIds, ...editableChatIds])];
+  const results = await Promise.allSettled(
+    chatIds.map((chatId) => deliverToTelegramChat(botToken, chatId, lead, insertedLead)),
+  );
+
+  return results.reduce<TelegramDeliverySummary>(
+    (summary, result) => {
+      if (result.status === "rejected") {
+        summary.trackingFailed += 1;
+      } else {
+        summary[result.value] += 1;
+      }
+
+      return summary;
+    },
+    { sent: 0, failed: 0, trackingFailed: 0 },
+  );
 };

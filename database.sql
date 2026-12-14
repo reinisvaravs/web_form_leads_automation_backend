@@ -38,6 +38,83 @@ revoke all on private.leads from public;
 create index if not exists leads_created_at_idx
   on private.leads (created_at desc);
 
+create table if not exists private.notification_destinations (
+  id bigint generated always as identity primary key,
+  channel text not null,
+  destination text not null,
+  label text,
+  enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+
+  constraint notification_destinations_channel_length check (
+    char_length(channel) between 1 and 50
+  ),
+  constraint notification_destinations_destination_length check (
+    char_length(destination) between 1 and 255
+  ),
+  constraint notification_destinations_label_length check (
+    label is null or char_length(label) between 1 and 80
+  ),
+  constraint notification_destinations_channel_destination_unique unique (
+    channel,
+    destination
+  )
+);
+
+alter table private.notification_destinations enable row level security;
+revoke all on private.notification_destinations from public;
+
+create index if not exists notification_destinations_enabled_idx
+  on private.notification_destinations (channel, destination)
+  where enabled = true;
+
+create table if not exists private.notification_deliveries (
+  id bigint generated always as identity primary key,
+  lead_id bigint not null references private.leads(id) on delete cascade,
+  channel text not null,
+  destination text not null,
+  status text not null default 'pending',
+  provider_message_id text,
+  error_message text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  sent_at timestamptz,
+
+  constraint notification_deliveries_channel_length check (
+    char_length(channel) between 1 and 50
+  ),
+  constraint notification_deliveries_destination_length check (
+    char_length(destination) between 1 and 255
+  ),
+  constraint notification_deliveries_status_allowed check (
+    status in ('pending', 'sent', 'failed')
+  ),
+  constraint notification_deliveries_error_length check (
+    error_message is null or char_length(error_message) <= 1000
+  ),
+  constraint notification_deliveries_result_consistent check (
+    (status = 'pending' and sent_at is null and error_message is null)
+    or (status = 'sent' and sent_at is not null and error_message is null)
+    or (status = 'failed' and sent_at is null and error_message is not null)
+  ),
+  constraint notification_deliveries_lead_destination_unique unique (
+    lead_id,
+    channel,
+    destination
+  )
+);
+
+alter table private.notification_deliveries enable row level security;
+revoke all on private.notification_deliveries from public;
+
+create index if not exists notification_deliveries_lead_id_idx
+  on private.notification_deliveries (lead_id);
+
+create index if not exists notification_deliveries_failed_idx
+  on private.notification_deliveries (created_at)
+  where status = 'failed';
+
 create table if not exists private.inbox_sessions (
   sid text primary key,
   sess json not null,

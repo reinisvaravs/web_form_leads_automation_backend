@@ -33,6 +33,33 @@ GET {{baseUrl}}/api/inbox/session
 ### List leads newest first
 GET {{baseUrl}}/api/inbox/leads
 
+### List editable notification destinations (the hidden developer destination is never returned)
+GET {{baseUrl}}/api/inbox/notification-destinations
+
+### Add an editable Telegram destination
+# @name addDestination
+POST {{baseUrl}}/api/inbox/notification-destinations
+Content-Type: application/json
+Origin: {{origin}}
+
+{
+  "destination": "999999999",
+  "label": "REST test"
+}
+
+### Disable the added destination
+PATCH {{baseUrl}}/api/inbox/notification-destinations/{{addDestination.response.body.$.destination.id}}
+Content-Type: application/json
+Origin: {{origin}}
+
+{
+  "enabled": false
+}
+
+### Remove the added destination
+DELETE {{baseUrl}}/api/inbox/notification-destinations/{{addDestination.response.body.$.destination.id}}
+Origin: {{origin}}
+
 ### Update a lead status
 PATCH {{baseUrl}}/api/inbox/leads/{{leadId}}/status
 Content-Type: application/json

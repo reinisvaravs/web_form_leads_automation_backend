@@ -4,6 +4,12 @@ import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 
 import { leadStatuses, listLeads, updateLeadStatus, type LeadStatus } from "../db/leads.js";
+import {
+  createTelegramDestination,
+  deleteTelegramDestination,
+  listTelegramDestinations,
+  setTelegramDestinationEnabled,
+} from "../db/notificationDestinations.js";
 import { requireInboxAuth } from "../middleware/requireInboxAuth.js";
 import { requireTrustedOrigin } from "../middleware/requireTrustedOrigin.js";
 
@@ -27,6 +33,17 @@ const loginLimit = rateLimit({
   skipSuccessfulRequests: true,
   message: { error: "Too many PIN attempts. Please try again later." },
 });
+
+const destinationMutationLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many destination changes. Please try again later." },
+});
+
+const telegramDestinationPattern = /^(?:-?\d{1,20}|@[A-Za-z0-9_]{1,64})$/u;
+const positiveIdPattern = /^[1-9]\d{0,18}$/u;
 
 const digestPin = (pin: string): Buffer => createHmac("sha256", sessionSecret).update(pin).digest();
 
@@ -107,13 +124,128 @@ router.get("/leads", requireInboxAuth, async (_request, response) => {
   response.status(200).json({ leads });
 });
 
+router.get("/notification-destinations", requireInboxAuth, async (_request, response) => {
+  const destinations = await listTelegramDestinations();
+  response.status(200).json({ destinations });
+});
+
+router.post(
+  "/notification-destinations",
+  requireTrustedOrigin,
+  requireInboxAuth,
+  destinationMutationLimit,
+  async (request, response) => {
+    if (!request.is("application/json")) {
+      response.status(415).json({ error: "Content-Type must be application/json." });
+      return;
+    }
+
+    const body = request.body as unknown;
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      response.status(400).json({ error: "Request body must be a JSON object." });
+      return;
+    }
+
+    const fields = Object.keys(body);
+    if (
+      fields.some((field) => field !== "destination" && field !== "label") ||
+      !("destination" in body) ||
+      typeof body.destination !== "string"
+    ) {
+      response.status(400).json({ error: "A valid Telegram destination is required." });
+      return;
+    }
+
+    const destination = body.destination.trim();
+    if (!telegramDestinationPattern.test(destination)) {
+      response.status(400).json({
+        error: "Destination must be a numeric Telegram chat ID or an @channel username.",
+      });
+      return;
+    }
+
+    let label: string | null = null;
+    if ("label" in body && body.label !== null && body.label !== undefined) {
+      if (typeof body.label !== "string") {
+        response.status(400).json({ error: "Label must be text." });
+        return;
+      }
+
+      label = body.label.trim() || null;
+      if (label && label.length > 80) {
+        response.status(400).json({ error: "Label must not exceed 80 characters." });
+        return;
+      }
+    }
+
+    const createdDestination = await createTelegramDestination(destination, label);
+    response.status(201).json({ destination: createdDestination });
+  },
+);
+
+router.patch(
+  "/notification-destinations/:destinationId",
+  requireTrustedOrigin,
+  requireInboxAuth,
+  destinationMutationLimit,
+  async (request, response) => {
+    const { destinationId } = request.params;
+    if (!destinationId || !positiveIdPattern.test(destinationId)) {
+      response.status(400).json({ error: "Destination ID must be a positive integer." });
+      return;
+    }
+
+    const body = request.body as unknown;
+    if (
+      typeof body !== "object" ||
+      body === null ||
+      Array.isArray(body) ||
+      Object.keys(body).length !== 1 ||
+      !("enabled" in body) ||
+      typeof body.enabled !== "boolean"
+    ) {
+      response.status(400).json({ error: "Enabled must be a boolean." });
+      return;
+    }
+
+    const updatedDestination = await setTelegramDestinationEnabled(destinationId, body.enabled);
+    if (!updatedDestination) {
+      response.status(404).json({ error: "Notification destination not found." });
+      return;
+    }
+
+    response.status(200).json({ destination: updatedDestination });
+  },
+);
+
+router.delete(
+  "/notification-destinations/:destinationId",
+  requireTrustedOrigin,
+  requireInboxAuth,
+  destinationMutationLimit,
+  async (request, response) => {
+    const { destinationId } = request.params;
+    if (!destinationId || !positiveIdPattern.test(destinationId)) {
+      response.status(400).json({ error: "Destination ID must be a positive integer." });
+      return;
+    }
+
+    if (!(await deleteTelegramDestination(destinationId))) {
+      response.status(404).json({ error: "Notification destination not found." });
+      return;
+    }
+
+    response.status(204).send();
+  },
+);
+
 router.patch(
   "/leads/:leadId/status",
   requireTrustedOrigin,
   requireInboxAuth,
   async (request, response) => {
     const { leadId } = request.params;
-    if (!leadId || !/^[1-9]\d{0,18}$/u.test(leadId)) {
+    if (!leadId || !positiveIdPattern.test(leadId)) {
       response.status(400).json({ error: "Lead ID must be a positive integer." });
       return;
     }
