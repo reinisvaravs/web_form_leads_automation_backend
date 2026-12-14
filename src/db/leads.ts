@@ -20,6 +20,44 @@ export type InsertedLead = {
   createdAt: Date;
 };
 
+export const leadStatuses = ["new", "called", "meeting_scheduled", "not_relevant"] as const;
+export type LeadStatus = (typeof leadStatuses)[number];
+
+type LeadRow = {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  company: string;
+  industry: string;
+  monthlyRevenue: string;
+  goal: string;
+  status: LeadStatus;
+  createdAt: Date;
+};
+
+export type InboxLead = Omit<LeadRow, "monthlyRevenue"> & {
+  monthlyRevenue: number;
+};
+
+const mapLeadRow = (lead: LeadRow): InboxLead => ({
+  ...lead,
+  monthlyRevenue: Number(lead.monthlyRevenue),
+});
+
+const inboxLeadColumns = `
+  id,
+  name,
+  phone,
+  email,
+  company,
+  industry,
+  monthly_revenue as "monthlyRevenue",
+  goal,
+  status,
+  created_at as "createdAt"
+`;
+
 export const insertLead = async (lead: NewLead): Promise<InsertedLead> => {
   const result = await pool.query<InsertedLeadRow>(
     `
@@ -52,4 +90,34 @@ export const insertLead = async (lead: NewLead): Promise<InsertedLead> => {
   }
 
   return insertedLead;
+};
+
+export const listLeads = async (): Promise<InboxLead[]> => {
+  const result = await pool.query<LeadRow>(
+    `
+      select ${inboxLeadColumns}
+      from private.leads
+      order by created_at desc, id desc
+    `,
+  );
+
+  return result.rows.map(mapLeadRow);
+};
+
+export const updateLeadStatus = async (
+  leadId: string,
+  status: LeadStatus,
+): Promise<InboxLead | null> => {
+  const result = await pool.query<LeadRow>(
+    `
+      update private.leads
+      set status = $1
+      where id = $2
+      returning ${inboxLeadColumns}
+    `,
+    [status, leadId],
+  );
+
+  const updatedLead = result.rows[0];
+  return updatedLead ? mapLeadRow(updatedLead) : null;
 };

@@ -37,3 +37,15 @@ revoke all on private.leads from public;
 
 create index if not exists leads_created_at_idx
   on private.leads (created_at desc);
+
+create table if not exists private.inbox_sessions (
+  sid text primary key,
+  sess json not null,
+  expire timestamp(6) not null
+);
+
+alter table private.inbox_sessions enable row level security;
+revoke all on private.inbox_sessions from public;
+
+create index if not exists inbox_sessions_expire_idx
+  on private.inbox_sessions (expire);

@@ -1,9 +1,20 @@
+import connectPgSimple from "connect-pg-simple";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import morgan from "morgan";
+import session from "express-session";
 
+import pool from "./db/pool.js";
+import inboxRouter from "./routes/inbox.js";
 import leadsRouter from "./routes/leads.js";
+
+const sessionSecret = process.env.SESSION_SECRET;
+if (!sessionSecret || sessionSecret.length < 32) {
+  throw new Error("SESSION_SECRET must contain at least 32 characters.");
+}
+
+const PostgresSessionStore = connectPgSimple(session);
 
 const app = express();
 
@@ -16,15 +27,38 @@ app.use(helmet());
 app.use(
   cors({
     origin: process.env.FRONTEND_URL ?? "http://localhost:5173",
+    credentials: true,
   }),
 );
 app.use(express.json({ limit: "100kb" }));
+app.use(
+  session({
+    store: new PostgresSessionStore({
+      pool,
+      schemaName: "private",
+      tableName: "inbox_sessions",
+      createTableIfMissing: false,
+    }),
+    secret: sessionSecret,
+    name: "lead-inbox.sid",
+    resave: false,
+    saveUninitialized: false,
+    rolling: true,
+    cookie: {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: 8 * 60 * 60 * 1000,
+    },
+  }),
+);
 
 app.get("/api/health", (_request, response) => {
   response.status(200).json({ status: "ok" });
 });
 
 app.use("/api/leads", leadsRouter);
+app.use("/api/inbox", inboxRouter);
 
 app.use((_request, response) => {
   response.status(404).json({ error: "Route not found" });

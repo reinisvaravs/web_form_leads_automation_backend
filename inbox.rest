@@ -1,0 +1,56 @@
+@baseUrl = http://localhost:4000
+@origin = http://localhost:5173
+@pin = 123456
+@leadId = 1
+
+### Check session before login
+GET {{baseUrl}}/api/inbox/session
+
+### Reject inbox access before login
+GET {{baseUrl}}/api/inbox/leads
+
+### Reject an incorrect PIN
+POST {{baseUrl}}/api/inbox/login
+Content-Type: application/json
+Origin: {{origin}}
+
+{
+  "pin": "000000"
+}
+
+### Login (REST Client keeps the returned cookie)
+POST {{baseUrl}}/api/inbox/login
+Content-Type: application/json
+Origin: {{origin}}
+
+{
+  "pin": "{{pin}}"
+}
+
+### Check authenticated session
+GET {{baseUrl}}/api/inbox/session
+
+### List leads newest first
+GET {{baseUrl}}/api/inbox/leads
+
+### Update a lead status
+PATCH {{baseUrl}}/api/inbox/leads/{{leadId}}/status
+Content-Type: application/json
+Origin: {{origin}}
+
+{
+  "status": "called"
+}
+
+### Reject an unsupported status
+PATCH {{baseUrl}}/api/inbox/leads/{{leadId}}/status
+Content-Type: application/json
+Origin: {{origin}}
+
+{
+  "status": "invalid"
+}
+
+### Logout
+POST {{baseUrl}}/api/inbox/logout
+Origin: {{origin}}

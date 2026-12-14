@@ -14,16 +14,27 @@ const setupDatabase = async (): Promise<void> => {
     await client.query("begin");
     await client.query(schemaSql);
 
-    const verification = await client.query<{ leadsTable: string | null }>(
-      `select to_regclass('private.leads')::text as "leadsTable"`,
+    const verification = await client.query<{
+      leadsTable: string | null;
+      sessionsTable: string | null;
+    }>(
+      `
+        select
+          to_regclass('private.leads')::text as "leadsTable",
+          to_regclass('private.inbox_sessions')::text as "sessionsTable"
+      `,
     );
 
-    if (verification.rows[0]?.leadsTable !== "private.leads") {
-      throw new Error("Database setup completed without creating private.leads.");
+    const tables = verification.rows[0];
+    if (
+      tables?.leadsTable !== "private.leads" ||
+      tables.sessionsTable !== "private.inbox_sessions"
+    ) {
+      throw new Error("Database setup completed without creating all required tables.");
     }
 
     await client.query("commit");
-    console.log("Database setup complete: private.leads is ready.");
+    console.log("Database setup complete: leads and inbox sessions are ready.");
   } catch (error) {
     await client.query("rollback");
     throw error;
