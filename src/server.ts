@@ -14,7 +14,7 @@ const startServer = async (): Promise<void> => {
     await verifyDatabaseConnection();
     console.log("Database connection established");
 
-    app.listen(port, () => {
+    app.listen(port, "0.0.0.0", () => {
       console.log(`Lead Inbox API listening on http://localhost:${port}`);
     });
   } catch (error) {
