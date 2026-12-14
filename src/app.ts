@@ -58,7 +58,14 @@ app.get("/api/health", (_request, response) => {
 });
 
 app.use("/api/leads", leadsRouter);
-app.use("/api/inbox", inboxRouter);
+app.use(
+  "/api/inbox",
+  (_request, response, next) => {
+    response.set("Cache-Control", "no-store");
+    next();
+  },
+  inboxRouter,
+);
 
 app.use((_request, response) => {
   response.status(404).json({ error: "Route not found" });

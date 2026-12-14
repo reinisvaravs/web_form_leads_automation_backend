@@ -18,8 +18,10 @@ export type LeadValidationResult =
   | { success: true; lead: NewLead }
   | { success: false; errors: Partial<Record<LeadField | "body", string>> };
 
-const hasControlCharacters = (value: string): boolean =>
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value);
+const hasControlCharacters = (value: string, allowLineBreaks: boolean): boolean =>
+  allowLineBreaks
+    ? /[\u0000-\u0009\u000B\u000C\u000E-\u001F\u007F-\u009F]/u.test(value)
+    : /[\u0000-\u001F\u007F-\u009F]/u.test(value);
 
 const readText = (
   body: Record<string, unknown>,
@@ -27,6 +29,7 @@ const readText = (
   minLength: number,
   maxLength: number,
   errors: Partial<Record<LeadField | "body", string>>,
+  allowLineBreaks = false,
 ): string => {
   const rawValue = body[field];
 
@@ -36,7 +39,11 @@ const readText = (
   }
 
   const value = rawValue.trim();
-  if (value.length < minLength || value.length > maxLength || hasControlCharacters(value)) {
+  if (
+    value.length < minLength ||
+    value.length > maxLength ||
+    hasControlCharacters(value, allowLineBreaks)
+  ) {
     errors[field] = `Must contain ${minLength}-${maxLength} valid characters.`;
   }
 
@@ -63,12 +70,12 @@ export const validateLead = (value: unknown): LeadValidationResult => {
   const email = readText(body, "email", 3, 254, errors).toLowerCase();
   const company = readText(body, "company", 2, 120, errors);
   const industry = readText(body, "industry", 2, 100, errors);
-  const goal = readText(body, "goal", 10, 2_000, errors);
+  const goal = readText(body, "goal", 10, 2_000, errors, true);
 
   const phoneDigitCount = phone.replace(/\D/gu, "").length;
   if (
     phone.length > 0 &&
-    (!/^[+()\d.\s-]+$/u.test(phone) || phoneDigitCount < 7 || phoneDigitCount > 15)
+    (!/^\+?[\d(). -]+$/u.test(phone) || phoneDigitCount < 7 || phoneDigitCount > 15)
   ) {
     errors.phone = "Must be a valid phone number.";
   }
