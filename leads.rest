@@ -3,7 +3,7 @@
 ### Health check
 GET {{baseUrl}}/api/health
 
-### Submit a valid lead
+### Submit and persist a valid lead
 POST {{baseUrl}}/api/leads
 Content-Type: application/json
 Origin: http://localhost:5173
@@ -16,6 +16,21 @@ Origin: http://localhost:5173
   "industry": "E-commerce",
   "monthlyRevenue": 50000,
   "goal": "Increase qualified sales leads by 30% in the next six months."
+}
+
+### Submit a duplicate with additional details (stored as another row)
+POST {{baseUrl}}/api/leads
+Content-Type: application/json
+Origin: http://localhost:5173
+
+{
+  "name": "Anna Bērziņa",
+  "phone": "+371 20 123 456",
+  "email": "anna@example.com",
+  "company": "Example SIA",
+  "industry": "E-commerce",
+  "monthlyRevenue": 50000,
+  "goal": "In addition, we want to automate lead follow-ups for the sales team."
 }
 
 ### Reject invalid fields

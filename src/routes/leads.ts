@@ -2,6 +2,8 @@ import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import validator from "validator";
 
+import { insertLead, type NewLead } from "../db/leads.js";
+
 const router = Router();
 
 const leadSubmissionLimit = rateLimit({
@@ -24,23 +26,12 @@ const allowedFields = [
 
 type LeadField = (typeof allowedFields)[number];
 
-type Lead = {
-  name: string;
-  phone: string;
-  email: string;
-  company: string;
-  industry: string;
-  monthlyRevenue: number;
-  goal: string;
-};
-
 type ValidationResult =
-  | { success: true; lead: Lead }
+  | { success: true; lead: NewLead }
   | { success: false; errors: Partial<Record<LeadField | "body", string>> };
 
-const hasControlCharacters = (value: string): boolean => (
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value)
-);
+const hasControlCharacters = (value: string): boolean =>
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value);
 
 const readText = (
   body: Record<string, unknown>,
@@ -89,8 +80,8 @@ const validateLead = (value: unknown): ValidationResult => {
 
   const phoneDigitCount = phone.replace(/\D/gu, "").length;
   if (
-    phone.length > 0
-    && (!/^[+()\d.\s-]+$/u.test(phone) || phoneDigitCount < 7 || phoneDigitCount > 15)
+    phone.length > 0 &&
+    (!/^[+()\d.\s-]+$/u.test(phone) || phoneDigitCount < 7 || phoneDigitCount > 15)
   ) {
     errors.phone = "Must be a valid phone number.";
   }
@@ -101,10 +92,10 @@ const validateLead = (value: unknown): ValidationResult => {
 
   const monthlyRevenue = body.monthlyRevenue;
   if (
-    typeof monthlyRevenue !== "number"
-    || !Number.isFinite(monthlyRevenue)
-    || monthlyRevenue < 0
-    || monthlyRevenue > 1_000_000_000_000
+    typeof monthlyRevenue !== "number" ||
+    !Number.isFinite(monthlyRevenue) ||
+    monthlyRevenue < 0 ||
+    monthlyRevenue > 1_000_000_000_000
   ) {
     errors.monthlyRevenue = "Must be a number between 0 and 1,000,000,000,000.";
   }
@@ -127,7 +118,7 @@ const validateLead = (value: unknown): ValidationResult => {
   };
 };
 
-router.post("/", leadSubmissionLimit, (request, response) => {
+router.post("/", leadSubmissionLimit, async (request, response) => {
   if (!request.is("application/json")) {
     response.status(415).json({ error: "Content-Type must be application/json." });
     return;
@@ -143,11 +134,13 @@ router.post("/", leadSubmissionLimit, (request, response) => {
     return;
   }
 
+  const insertedLead = await insertLead(result.lead);
+
   console.info(
     JSON.stringify({
-      event: "lead.received",
-      receivedAt: new Date().toISOString(),
-      lead: result.lead,
+      event: "lead.created",
+      leadId: insertedLead.id,
+      createdAt: insertedLead.createdAt.toISOString(),
     }),
   );
 

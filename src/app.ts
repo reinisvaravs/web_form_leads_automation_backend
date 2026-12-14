@@ -1,6 +1,7 @@
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import morgan from "morgan";
 
 import leadsRouter from "./routes/leads.js";
 
@@ -10,6 +11,7 @@ app.disable("x-powered-by");
 if (process.env.NODE_ENV === "production") {
   app.set("trust proxy", 1);
 }
+app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
 app.use(helmet());
 app.use(
   cors({
@@ -34,7 +36,12 @@ app.use((error: unknown, _request: express.Request, response: express.Response) 
     return;
   }
 
-  if (typeof error === "object" && error !== null && "type" in error && error.type === "entity.too.large") {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "type" in error &&
+    error.type === "entity.too.large"
+  ) {
     response.status(413).json({ error: "Request body is too large." });
     return;
   }
