@@ -3,6 +3,7 @@ import { rateLimit } from "express-rate-limit";
 import validator from "validator";
 
 import { insertLead, type NewLead } from "../db/leads.js";
+import { sendTelegramLeadNotification } from "../services/telegram.js";
 
 const router = Router();
 
@@ -136,11 +137,26 @@ router.post("/", leadSubmissionLimit, async (request, response) => {
 
   const insertedLead = await insertLead(result.lead);
 
+  let telegramNotificationSent = false;
+  try {
+    await sendTelegramLeadNotification(result.lead, insertedLead);
+    telegramNotificationSent = true;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "lead.telegram_notification_failed",
+        leadId: insertedLead.id,
+        error: error instanceof Error ? error.message : "Unknown Telegram notification error",
+      }),
+    );
+  }
+
   console.info(
     JSON.stringify({
       event: "lead.created",
       leadId: insertedLead.id,
       createdAt: insertedLead.createdAt.toISOString(),
+      telegramNotificationSent,
     }),
   );
 
