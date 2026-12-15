@@ -64,6 +64,9 @@ const formatRevenue = (monthlyRevenue: number): string =>
   }).format(monthlyRevenue);
 
 type SavedLead = Pick<InboxLead, "id" | "createdAt">;
+type SentMessage = { chatId: string; messageId: number };
+
+const temperatureLabels = { cold: "Auksts", warm: "Silts", hot: "Karsts" } as const;
 
 export const buildTelegramLeadMessage = (lead: NewLead, insertedLead: SavedLead): string => {
   const frontendUrl = process.env.FRONTEND_URL ?? "http://localhost:5173";
@@ -119,12 +122,15 @@ const sendTelegramMessage = async (
   botToken: string,
   chatId: string,
   text: string,
-): Promise<string> => {
-  const response = await fetch(`${TELEGRAM_API_URL}/bot${botToken}/sendMessage`, {
+  existingMessageId?: number,
+): Promise<number> => {
+  const method = existingMessageId === undefined ? "sendMessage" : "editMessageText";
+  const response = await fetch(`${TELEGRAM_API_URL}/bot${botToken}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       chat_id: chatId,
+      message_id: existingMessageId,
       text,
       link_preview_options: { is_disabled: true },
     }),
@@ -148,7 +154,7 @@ const sendTelegramMessage = async (
     throw new Error("Telegram API response did not contain a message ID.");
   }
 
-  return String(messageId);
+  return messageId;
 };
 
 const deliverToTelegramChat = async (
@@ -156,7 +162,7 @@ const deliverToTelegramChat = async (
   chatId: string,
   lead: NewLead,
   insertedLead: SavedLead,
-): Promise<"sent" | "failed"> => {
+): Promise<SentMessage | null> => {
   const deliveryId = await createNotificationDelivery(insertedLead.id, "telegram", chatId);
 
   try {
@@ -165,18 +171,18 @@ const deliverToTelegramChat = async (
       chatId,
       buildTelegramLeadMessage(lead, insertedLead),
     );
-    await markNotificationDeliverySent(deliveryId, messageId);
-    return "sent";
+    await markNotificationDeliverySent(deliveryId, String(messageId));
+    return { chatId, messageId };
   } catch (error) {
     await markNotificationDeliveryFailed(deliveryId, getErrorMessage(error));
-    return "failed";
+    return null;
   }
 };
 
 export const sendTelegramLeadNotifications = async (
   lead: NewLead,
   insertedLead: SavedLead,
-): Promise<TelegramDeliverySummary> => {
+): Promise<{ summary: TelegramDeliverySummary; messages: SentMessage[] }> => {
   const { botToken, developerChatIds } = requireTelegramConfig();
   const editableChatIds = await listEnabledTelegramDestinationValues();
   const chatIds = [...new Set([...developerChatIds, ...editableChatIds])];
@@ -184,16 +190,57 @@ export const sendTelegramLeadNotifications = async (
     chatIds.map((chatId) => deliverToTelegramChat(botToken, chatId, lead, insertedLead)),
   );
 
-  return results.reduce<TelegramDeliverySummary>(
-    (summary, result) => {
-      if (result.status === "rejected") {
-        summary.trackingFailed += 1;
-      } else {
-        summary[result.value] += 1;
-      }
+  const summary: TelegramDeliverySummary = { sent: 0, failed: 0, trackingFailed: 0 };
+  const messages: SentMessage[] = [];
+  for (const result of results) {
+    if (result.status === "rejected") {
+      summary.trackingFailed += 1;
+    } else if (result.value) {
+      summary.sent += 1;
+      messages.push(result.value);
+    } else {
+      summary.failed += 1;
+    }
+  }
+  return { summary, messages };
+};
 
-      return summary;
-    },
-    { sent: 0, failed: 0, trackingFailed: 0 },
+export const addReviewToTelegramMessages = async (
+  lead: NewLead,
+  reviewedLead: InboxLead,
+  messages: SentMessage[],
+): Promise<void> => {
+  const { aiReviewStatus, aiTemperature, aiReason, aiCallOpener } = reviewedLead;
+  if (
+    messages.length === 0 ||
+    aiReviewStatus !== "completed" ||
+    !aiTemperature ||
+    !aiReason ||
+    !aiCallOpener
+  ) {
+    return;
+  }
+
+  const { botToken } = requireTelegramConfig();
+  const text = [
+    buildTelegramLeadMessage(lead, reviewedLead),
+    "",
+    `AI vērtējums: ${temperatureLabels[aiTemperature]}`,
+    `Pamatojums: ${aiReason}`,
+    `Sarunas sākums: ${aiCallOpener}`,
+  ].join("\n");
+
+  const results = await Promise.allSettled(
+    messages.map(({ chatId, messageId }) => sendTelegramMessage(botToken, chatId, text, messageId)),
   );
+  const failed = results.filter(({ status }) => status === "rejected").length;
+  if (failed > 0) {
+    console.error(
+      JSON.stringify({
+        event: "lead.telegram_review_edit_failed",
+        leadId: reviewedLead.id,
+        failed,
+      }),
+    );
+  }
 };

@@ -3,7 +3,10 @@ import { rateLimit } from "express-rate-limit";
 
 import { insertLead } from "../db/leads.js";
 import { reviewAndPersistLead } from "../services/leadReview.js";
-import { sendTelegramLeadNotifications } from "../services/telegram.js";
+import {
+  addReviewToTelegramMessages,
+  sendTelegramLeadNotifications,
+} from "../services/telegram.js";
 import { validateLead } from "../validation/lead.js";
 
 const router = Router();
@@ -35,9 +38,9 @@ router.post("/", leadSubmissionLimit, async (request, response) => {
   const insertedLead = await insertLead(result.lead);
   const review = reviewAndPersistLead(insertedLead, result.lead);
 
-  let telegramDeliveries = { sent: 0, failed: 0, trackingFailed: 0 };
+  let delivery: Awaited<ReturnType<typeof sendTelegramLeadNotifications>> | undefined;
   try {
-    telegramDeliveries = await sendTelegramLeadNotifications(result.lead, insertedLead);
+    delivery = await sendTelegramLeadNotifications(result.lead, insertedLead);
   } catch (error) {
     console.error(
       JSON.stringify({
@@ -53,12 +56,15 @@ router.post("/", leadSubmissionLimit, async (request, response) => {
       event: "lead.created",
       leadId: insertedLead.id,
       createdAt: insertedLead.createdAt.toISOString(),
-      telegramDeliveries,
+      telegramDeliveries: delivery?.summary,
     }),
   );
 
   response.status(201).json({ message: "Lead submitted successfully." });
-  await review;
+  const reviewedLead = await review;
+  if (delivery) {
+    await addReviewToTelegramMessages(result.lead, reviewedLead, delivery.messages);
+  }
 });
 
 export default router;
