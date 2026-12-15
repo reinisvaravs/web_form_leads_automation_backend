@@ -20,6 +20,7 @@ import {
 } from "../db/notificationDestinations.js";
 import { requireInboxAuth } from "../middleware/requireInboxAuth.js";
 import { requireTrustedOrigin } from "../middleware/requireTrustedOrigin.js";
+import { reviewAndPersistLead } from "../services/leadReview.js";
 import { getTelegramBotProfile } from "../services/telegram.js";
 import { validateLead } from "../validation/lead.js";
 
@@ -66,6 +67,14 @@ const leadMutationLimit = rateLimit({
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: { error: "Too many lead changes. Please try again later." },
+});
+
+const aiReviewMutationLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many AI lead reviews. Please try again later." },
 });
 
 const telegramDestinationPattern = /^(?:-?\d{1,20}|@[A-Za-z0-9_]{1,64})$/u;
@@ -155,6 +164,7 @@ router.post(
   requireTrustedOrigin,
   requireInboxAuth,
   leadMutationLimit,
+  aiReviewMutationLimit,
   async (request, response) => {
     if (!request.is("application/json")) {
       response.status(415).json({ error: "Content-Type must be application/json." });
@@ -167,7 +177,8 @@ router.post(
       return;
     }
 
-    const lead = await insertLead(result.lead);
+    const insertedLead = await insertLead(result.lead);
+    const lead = await reviewAndPersistLead(insertedLead, result.lead);
     console.info(JSON.stringify({ event: "lead.manually_created", leadId: lead.id }));
     response.status(201).json({ lead });
   },
@@ -178,6 +189,7 @@ router.put(
   requireTrustedOrigin,
   requireInboxAuth,
   leadMutationLimit,
+  aiReviewMutationLimit,
   async (request, response) => {
     const { leadId } = request.params;
     if (!leadId || !positiveIdPattern.test(leadId)) {
@@ -196,11 +208,13 @@ router.put(
       return;
     }
 
-    const lead = await updateLead(leadId, result.lead);
-    if (!lead) {
+    const updatedLead = await updateLead(leadId, result.lead);
+    if (!updatedLead) {
       response.status(404).json({ error: "Lead not found." });
       return;
     }
+
+    const lead = await reviewAndPersistLead(updatedLead, result.lead);
 
     console.info(JSON.stringify({ event: "lead.updated", leadId }));
     response.status(200).json({ lead });

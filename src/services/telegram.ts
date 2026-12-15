@@ -1,4 +1,4 @@
-import type { InsertedLead, NewLead } from "../db/leads.js";
+import type { InboxLead, NewLead } from "../db/leads.js";
 import { listEnabledTelegramDestinationValues } from "../db/notificationDestinations.js";
 import {
   createNotificationDelivery,
@@ -63,7 +63,9 @@ const formatRevenue = (monthlyRevenue: number): string =>
     maximumFractionDigits: 0,
   }).format(monthlyRevenue);
 
-export const buildTelegramLeadMessage = (lead: NewLead, insertedLead: InsertedLead): string => {
+type SavedLead = Pick<InboxLead, "id" | "createdAt">;
+
+export const buildTelegramLeadMessage = (lead: NewLead, insertedLead: SavedLead): string => {
   const frontendUrl = process.env.FRONTEND_URL ?? "http://localhost:5173";
   const inboxUrl = new URL("/inbox", frontendUrl).toString();
 
@@ -153,7 +155,7 @@ const deliverToTelegramChat = async (
   botToken: string,
   chatId: string,
   lead: NewLead,
-  insertedLead: InsertedLead,
+  insertedLead: SavedLead,
 ): Promise<"sent" | "failed"> => {
   const deliveryId = await createNotificationDelivery(insertedLead.id, "telegram", chatId);
 
@@ -173,7 +175,7 @@ const deliverToTelegramChat = async (
 
 export const sendTelegramLeadNotifications = async (
   lead: NewLead,
-  insertedLead: InsertedLead,
+  insertedLead: SavedLead,
 ): Promise<TelegramDeliverySummary> => {
   const { botToken, developerChatIds } = requireTelegramConfig();
   const editableChatIds = await listEnabledTelegramDestinationValues();

@@ -7,6 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "db:setup": "tsx src/scripts/setupDatabase.ts",
+    "ai:review-pending": "tsx src/scripts/reviewPendingLeads.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "start": "node dist/server.js",

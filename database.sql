@@ -15,6 +15,12 @@ create table if not exists private.leads (
   monthly_revenue numeric(15, 2) not null,
   goal text not null,
   status text not null default 'new',
+  ai_temperature text,
+  ai_reason text,
+  ai_call_opener text,
+  ai_review_status text not null default 'pending',
+  ai_reviewed_at timestamptz,
+  ai_review_error text,
   created_at timestamptz not null default now(),
 
   constraint leads_name_length check (char_length(name) between 2 and 100),
@@ -29,8 +35,111 @@ create table if not exists private.leads (
   constraint leads_goal_length check (char_length(goal) between 10 and 2000),
   constraint leads_status_allowed check (
     status in ('new', 'called', 'meeting_scheduled', 'not_relevant')
+  ),
+  constraint leads_ai_temperature_cold_warm_hot check (
+    ai_temperature is null or ai_temperature in ('cold', 'warm', 'hot')
+  ),
+  constraint leads_ai_review_status_allowed check (
+    ai_review_status in ('pending', 'completed', 'failed')
+  ),
+  constraint leads_ai_review_consistent check (
+    (
+      ai_review_status = 'pending'
+      and ai_temperature is null
+      and ai_reason is null
+      and ai_call_opener is null
+      and ai_reviewed_at is null
+      and ai_review_error is null
+    )
+    or (
+      ai_review_status = 'completed'
+      and ai_temperature is not null
+      and ai_reason is not null
+      and ai_call_opener is not null
+      and ai_reviewed_at is not null
+      and ai_review_error is null
+    )
+    or (
+      ai_review_status = 'failed'
+      and ai_temperature is null
+      and ai_reason is null
+      and ai_call_opener is null
+      and ai_reviewed_at is null
+      and ai_review_error is not null
+    )
   )
 );
+
+alter table private.leads
+  add column if not exists ai_temperature text,
+  add column if not exists ai_reason text,
+  add column if not exists ai_call_opener text,
+  add column if not exists ai_review_status text not null default 'pending',
+  add column if not exists ai_reviewed_at timestamptz,
+  add column if not exists ai_review_error text;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'leads_ai_temperature_cold_warm_hot'
+      and conrelid = 'private.leads'::regclass
+  ) then
+    alter table private.leads drop constraint if exists leads_ai_temperature_allowed;
+
+    -- Preserve the ranking of reviews written with the original scale.
+    update private.leads
+    set ai_temperature = case ai_temperature when 'super_hot' then 'hot' else 'warm' end
+    where ai_temperature in ('hot', 'super_hot');
+
+    alter table private.leads
+      add constraint leads_ai_temperature_cold_warm_hot check (
+        ai_temperature is null or ai_temperature in ('cold', 'warm', 'hot')
+      );
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint where conname = 'leads_ai_review_status_allowed'
+  ) then
+    alter table private.leads
+      add constraint leads_ai_review_status_allowed check (
+        ai_review_status in ('pending', 'completed', 'failed')
+      );
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint where conname = 'leads_ai_review_consistent'
+  ) then
+    alter table private.leads
+      add constraint leads_ai_review_consistent check (
+        (
+          ai_review_status = 'pending'
+          and ai_temperature is null
+          and ai_reason is null
+          and ai_call_opener is null
+          and ai_reviewed_at is null
+          and ai_review_error is null
+        )
+        or (
+          ai_review_status = 'completed'
+          and ai_temperature is not null
+          and ai_reason is not null
+          and ai_call_opener is not null
+          and ai_reviewed_at is not null
+          and ai_review_error is null
+        )
+        or (
+          ai_review_status = 'failed'
+          and ai_temperature is null
+          and ai_reason is null
+          and ai_call_opener is null
+          and ai_reviewed_at is null
+          and ai_review_error is not null
+        )
+      );
+  end if;
+end
+$$;
 
 alter table private.leads enable row level security;
 revoke all on private.leads from public;

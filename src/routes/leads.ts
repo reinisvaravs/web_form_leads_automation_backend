@@ -2,6 +2,7 @@ import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 
 import { insertLead } from "../db/leads.js";
+import { reviewAndPersistLead } from "../services/leadReview.js";
 import { sendTelegramLeadNotifications } from "../services/telegram.js";
 import { validateLead } from "../validation/lead.js";
 
@@ -32,6 +33,7 @@ router.post("/", leadSubmissionLimit, async (request, response) => {
   }
 
   const insertedLead = await insertLead(result.lead);
+  const review = reviewAndPersistLead(insertedLead, result.lead);
 
   let telegramDeliveries = { sent: 0, failed: 0, trackingFailed: 0 };
   try {
@@ -56,6 +58,7 @@ router.post("/", leadSubmissionLimit, async (request, response) => {
   );
 
   response.status(201).json({ message: "Lead submitted successfully." });
+  await review;
 });
 
 export default router;
