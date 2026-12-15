@@ -1,4 +1,4 @@
-import type { InboxLead, NewLead } from "../db/leads.js";
+import type { AiLeadReview, InboxLead, NewLead } from "../db/leads.js";
 import { listEnabledTelegramDestinationValues } from "../db/notificationDestinations.js";
 import {
   createNotificationDelivery,
@@ -66,25 +66,49 @@ const formatRevenue = (monthlyRevenue: number): string =>
 type SavedLead = Pick<InboxLead, "id" | "createdAt">;
 type SentMessage = { chatId: string; messageId: number };
 
-const temperatureLabels = { cold: "Auksts", warm: "Silts", hot: "Karsts" } as const;
+const temperatureLabels = { cold: "🔵 Auksts", warm: "🟠 Silts", hot: "🔴 Karsts" } as const;
 
-export const buildTelegramLeadMessage = (lead: NewLead, insertedLead: SavedLead): string => {
+const escapeTelegramHtml = (value: string): string =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
+export const buildTelegramLeadMessage = (
+  lead: NewLead,
+  insertedLead: SavedLead,
+  review?: AiLeadReview,
+): string => {
   const frontendUrl = process.env.FRONTEND_URL ?? "http://localhost:5173";
   const inboxUrl = new URL("/inbox", frontendUrl).toString();
+  const receivedAt = insertedLead.createdAt.toLocaleString("lv-LV", { timeZone: "Europe/Riga" });
+  const aiSection = review
+    ? [
+        `<b>AI vērtējums · ${temperatureLabels[review.temperature]}</b>`,
+        escapeTelegramHtml(review.reason),
+        `<b>Sarunas sākums</b> · ${escapeTelegramHtml(review.callOpener)}`,
+        "",
+      ]
+    : [];
 
   return [
-    "🔔 Jauns līds",
+    "<b>🔔 Jauns līds</b>",
+    `<b>${escapeTelegramHtml(lead.name)}</b> · ${escapeTelegramHtml(lead.company)}`,
     "",
-    `Vārds: ${lead.name}`,
-    `Uzņēmums: ${lead.company}`,
-    `Nozare: ${lead.industry}`,
-    `Mēneša apgrozījums: ${formatRevenue(lead.monthlyRevenue)}`,
-    `Tālrunis: ${lead.phone}`,
-    `E-pasts: ${lead.email}`,
-    `Mērķis: ${lead.goal}`,
+    ...aiSection,
+    "<b>Kontakti</b>",
+    escapeTelegramHtml(lead.phone),
+    escapeTelegramHtml(lead.email),
     "",
-    `Saņemts: ${insertedLead.createdAt.toLocaleString("lv-LV", { timeZone: "Europe/Riga" })}`,
-    `Inbox: ${inboxUrl}`,
+    `<b>Nozare</b> · ${escapeTelegramHtml(lead.industry)}`,
+    `<b>Mēneša apgrozījums</b> · ${escapeTelegramHtml(formatRevenue(lead.monthlyRevenue))}`,
+    "",
+    "<b>Mērķis</b>",
+    escapeTelegramHtml(lead.goal),
+    "",
+    `<i>Saņemts ${escapeTelegramHtml(receivedAt)}</i>`,
+    `<a href="${escapeTelegramHtml(inboxUrl)}">Atvērt līdu iesūtni →</a>`,
   ].join("\n");
 };
 
@@ -132,6 +156,7 @@ const sendTelegramMessage = async (
       chat_id: chatId,
       message_id: existingMessageId,
       text,
+      parse_mode: "HTML",
       link_preview_options: { is_disabled: true },
     }),
     signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
@@ -222,13 +247,11 @@ export const addReviewToTelegramMessages = async (
   }
 
   const { botToken } = requireTelegramConfig();
-  const text = [
-    buildTelegramLeadMessage(lead, reviewedLead),
-    "",
-    `AI vērtējums: ${temperatureLabels[aiTemperature]}`,
-    `Pamatojums: ${aiReason}`,
-    `Sarunas sākums: ${aiCallOpener}`,
-  ].join("\n");
+  const text = buildTelegramLeadMessage(lead, reviewedLead, {
+    temperature: aiTemperature,
+    reason: aiReason,
+    callOpener: aiCallOpener,
+  });
 
   const results = await Promise.allSettled(
     messages.map(({ chatId, messageId }) => sendTelegramMessage(botToken, chatId, text, messageId)),
